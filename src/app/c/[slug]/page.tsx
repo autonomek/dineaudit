@@ -1,6 +1,6 @@
 'use client';
 
-import { useEffect, useState } from 'react';
+import { Suspense, useEffect, useState } from 'react';
 import { useParams } from 'next/navigation';
 import { createClient } from '@/lib/supabase/client';
 import { CheckCircle2, AlertCircle, ThumbsUp, Send, Loader2 } from 'lucide-react';
@@ -23,7 +23,7 @@ const COMPLIMENT_CATEGORIES = [
   'Other',
 ];
 
-export default function QRFeedbackPage() {
+function QRFeedbackContent() {
   const params = useParams<{ slug?: string }>();
   const slug = params?.slug ? String(params.slug) : '';
 
@@ -270,5 +270,19 @@ export default function QRFeedbackPage() {
         </form>
       </div>
     </div>
+  );
+}
+
+export default function QRFeedbackPage() {
+  return (
+    <Suspense
+      fallback={
+        <div className="min-h-screen flex items-center justify-center bg-slate-50">
+          <Loader2 className="w-8 h-8 animate-spin text-emerald-600" />
+        </div>
+      }
+    >
+      <QRFeedbackContent />
+    </Suspense>
   );
 }

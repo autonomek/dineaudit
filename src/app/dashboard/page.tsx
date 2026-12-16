@@ -13,6 +13,10 @@ import {
   Clock,
   Loader2,
   Save,
+  Lock,
+  Search,
+  ShieldCheck,
+  ArrowRight,
 } from 'lucide-react';
 
 interface LocationItem {
@@ -32,8 +36,16 @@ interface FeedbackItem {
   status: 'new' | 'under_review' | 'resolved' | 'closed';
   internal_notes: string;
   created_at: string;
+  updated_at?: string;
   locations?: { name: string };
 }
+
+const STAGES: { key: FeedbackItem['status']; label: string }[] = [
+  { key: 'new', label: '1. New' },
+  { key: 'under_review', label: '2. Under Review' },
+  { key: 'resolved', label: '3. Resolved' },
+  { key: 'closed', label: '4. Closed & Locked' },
+];
 
 export default function DashboardPage() {
   const router = useRouter();
@@ -44,6 +56,8 @@ export default function DashboardPage() {
   const [feedbackList, setFeedbackList] = useState<FeedbackItem[]>([]);
   const [selectedLocation, setSelectedLocation] = useState('all');
   const [selectedType, setSelectedType] = useState('all');
+  const [selectedStatus, setSelectedStatus] = useState('all');
+  const [searchQuery, setSearchQuery] = useState('');
   const [notesDraft, setNotesDraft] = useState<Record<string, string>>({});
   const [savingId, setSavingId] = useState<string | null>(null);
 
@@ -100,37 +114,47 @@ export default function DashboardPage() {
     loadData();
   }, [router]);
 
-  const handleStatusChange = async (id: string, nextStatus: FeedbackItem['status']) => {
+  const handleStatusChange = async (item: FeedbackItem, nextStatus: FeedbackItem['status']) => {
+    if (item.status === 'closed') return;
     const supabase = createClient();
     if (!supabase) return;
-    setSavingId(id);
+
+    setSavingId(item.id);
+    const now = new Date().toISOString();
     const { error } = await supabase
       .from('feedback')
-      .update({ status: nextStatus, updated_at: new Date().toISOString() })
-      .eq('id', id);
+      .update({ status: nextStatus, updated_at: now })
+      .eq('id', item.id);
 
     setSavingId(null);
     if (!error) {
       setFeedbackList((prev) =>
-        prev.map((item) => (item.id === id ? { ...item, status: nextStatus } : item))
+        prev.map((row) =>
+          row.id === item.id ? { ...row, status: nextStatus, updated_at: now } : row
+        )
       );
     }
   };
 
-  const handleSaveNote = async (id: string) => {
+  const handleSaveNote = async (item: FeedbackItem) => {
+    if (item.status === 'closed') return;
     const supabase = createClient();
     if (!supabase) return;
-    setSavingId(id);
-    const noteText = notesDraft[id] ?? '';
+
+    setSavingId(item.id);
+    const noteText = notesDraft[item.id] ?? '';
+    const now = new Date().toISOString();
     const { error } = await supabase
       .from('feedback')
-      .update({ internal_notes: noteText, updated_at: new Date().toISOString() })
-      .eq('id', id);
+      .update({ internal_notes: noteText, updated_at: now })
+      .eq('id', item.id);
 
     setSavingId(null);
     if (!error) {
       setFeedbackList((prev) =>
-        prev.map((item) => (item.id === id ? { ...item, internal_notes: noteText } : item))
+        prev.map((row) =>
+          row.id === item.id ? { ...row, internal_notes: noteText, updated_at: now } : row
+        )
       );
     }
   };
@@ -154,7 +178,16 @@ export default function DashboardPage() {
   const filtered = feedbackList.filter((item) => {
     const locMatch = selectedLocation === 'all' || item.location_id === selectedLocation;
     const typeMatch = selectedType === 'all' || item.type === selectedType;
-    return locMatch && typeMatch;
+    const statusMatch = selectedStatus === 'all' || item.status === selectedStatus;
+    const q = searchQuery.trim().toLowerCase();
+    const searchMatch =
+      !q ||
+      item.description.toLowerCase().includes(q) ||
+      item.category.toLowerCase().includes(q) ||
+      (item.submitter_name || '').toLowerCase().includes(q) ||
+      (item.submitter_contact || '').toLowerCase().includes(q) ||
+      (item.locations?.name || '').toLowerCase().includes(q);
+    return locMatch && typeMatch && statusMatch && searchMatch;
   });
 
   const totalComplaints = feedbackList.filter((i) => i.type === 'complaint').length;
@@ -165,6 +198,9 @@ export default function DashboardPage() {
   const resolvedCount = feedbackList.filter(
     (i) => i.status === 'resolved' || i.status === 'closed'
   ).length;
+
+  const getStageIndex = (status: FeedbackItem['status']) =>
+    STAGES.findIndex((s) => s.key === status);
 
   return (
     <div className="min-h-screen bg-slate-50">
@@ -220,50 +256,106 @@ export default function DashboardPage() {
               <span>Open Action Needed</span>
               <Clock className="w-4 h-4 text-amber-500" />
             </div>
-            <p className="text-2xl font-bold text-slate-900 mt-2">{openComplaints}</p>
+            <p className="text-2xl font-bold text-amber-600 mt-2">{openComplaints}</p>
           </div>
 
           <div className="bg-white p-4 rounded-2xl border border-slate-200">
             <div className="flex items-center justify-between text-slate-500 text-xs font-medium">
               <span>Resolved / Closed</span>
-              <CheckCircle2 className="w-4 h-4 text-blue-600" />
+              <CheckCircle2 className="w-4 h-4 text-emerald-600" />
             </div>
-            <p className="text-2xl font-bold text-slate-900 mt-2">{resolvedCount}</p>
+            <p className="text-2xl font-bold text-emerald-700 mt-2">{resolvedCount}</p>
           </div>
         </div>
 
-        <div className="bg-white p-4 rounded-2xl border border-slate-200 flex flex-wrap items-center gap-4">
-          <div>
-            <label className="block text-[11px] font-semibold text-slate-500 uppercase mb-1">
-              Location ({locations.length} Active)
-            </label>
-            <select
-              value={selectedLocation}
-              onChange={(e) => setSelectedLocation(e.target.value)}
-              className="rounded-xl border border-slate-300 px-3 py-2 text-sm text-slate-900 bg-white"
-            >
-              <option value="all">All Locations</option>
-              {locations.map((loc) => (
-                <option key={loc.id} value={loc.id}>
-                  {loc.name}
-                </option>
-              ))}
-            </select>
+        <div className="bg-white p-4 rounded-2xl border border-slate-200 space-y-4">
+          <div className="flex flex-wrap items-center gap-2 border-b border-slate-100 pb-3">
+            {[
+              { id: 'all', label: `All (${feedbackList.length})` },
+              {
+                id: 'new',
+                label: `New (${feedbackList.filter((i) => i.status === 'new').length})`,
+              },
+              {
+                id: 'under_review',
+                label: `Under Review (${
+                  feedbackList.filter((i) => i.status === 'under_review').length
+                })`,
+              },
+              {
+                id: 'resolved',
+                label: `Resolved (${feedbackList.filter((i) => i.status === 'resolved').length})`,
+              },
+              {
+                id: 'closed',
+                label: `Closed & Locked (${
+                  feedbackList.filter((i) => i.status === 'closed').length
+                })`,
+              },
+            ].map((tab) => (
+              <button
+                key={tab.id}
+                onClick={() => setSelectedStatus(tab.id)}
+                className={`px-3 py-1.5 rounded-xl text-xs font-semibold transition ${
+                  selectedStatus === tab.id
+                    ? 'bg-slate-900 text-white'
+                    : 'bg-slate-100 text-slate-600 hover:bg-slate-200'
+                }`}
+              >
+                {tab.label}
+              </button>
+            ))}
           </div>
 
-          <div>
-            <label className="block text-[11px] font-semibold text-slate-500 uppercase mb-1">
-              Type
-            </label>
-            <select
-              value={selectedType}
-              onChange={(e) => setSelectedType(e.target.value)}
-              className="rounded-xl border border-slate-300 px-3 py-2 text-sm text-slate-900 bg-white"
-            >
-              <option value="all">All Responses</option>
-              <option value="complaint">Complaints Only</option>
-              <option value="compliment">Compliments Only</option>
-            </select>
+          <div className="grid grid-cols-1 md:grid-cols-3 gap-3">
+            <div>
+              <label className="block text-[11px] font-semibold text-slate-500 uppercase mb-1">
+                Location ({locations.length} Active)
+              </label>
+              <select
+                value={selectedLocation}
+                onChange={(e) => setSelectedLocation(e.target.value)}
+                className="w-full rounded-xl border border-slate-300 px-3 py-2 text-sm text-slate-900 bg-white"
+              >
+                <option value="all">All Locations</option>
+                {locations.map((loc) => (
+                  <option key={loc.id} value={loc.id}>
+                    {loc.name}
+                  </option>
+                ))}
+              </select>
+            </div>
+
+            <div>
+              <label className="block text-[11px] font-semibold text-slate-500 uppercase mb-1">
+                Response Type
+              </label>
+              <select
+                value={selectedType}
+                onChange={(e) => setSelectedType(e.target.value)}
+                className="w-full rounded-xl border border-slate-300 px-3 py-2 text-sm text-slate-900 bg-white"
+              >
+                <option value="all">All Responses</option>
+                <option value="complaint">Complaints Only</option>
+                <option value="compliment">Compliments Only</option>
+              </select>
+            </div>
+
+            <div>
+              <label className="block text-[11px] font-semibold text-slate-500 uppercase mb-1">
+                Search
+              </label>
+              <div className="relative">
+                <Search className="w-4 h-4 text-slate-400 absolute left-3 top-2.5" />
+                <input
+                  type="text"
+                  value={searchQuery}
+                  onChange={(e) => setSearchQuery(e.target.value)}
+                  placeholder="Name, phone, issue..."
+                  className="w-full rounded-xl border border-slate-300 pl-9 pr-3 py-2 text-sm text-slate-900"
+                />
+              </div>
+            </div>
           </div>
         </div>
 
@@ -273,87 +365,172 @@ export default function DashboardPage() {
               No feedback items match your current filter.
             </div>
           ) : (
-            filtered.map((item) => (
-              <div
-                key={item.id}
-                className="bg-white p-5 rounded-2xl border border-slate-200 space-y-3"
-              >
-                <div className="flex flex-wrap items-center justify-between gap-2">
-                  <div className="flex items-center gap-2.5 flex-wrap">
-                    <span
-                      className={`px-2.5 py-1 rounded-full text-xs font-bold uppercase ${
-                        item.type === 'complaint'
-                          ? 'bg-red-100 text-red-700'
-                          : 'bg-emerald-100 text-emerald-700'
-                      }`}
-                    >
-                      {item.type}
-                    </span>
-                    <span className="text-sm font-bold text-slate-900">
-                      {item.locations?.name || 'Location'}
-                    </span>
-                    <span className="text-xs px-2.5 py-0.5 rounded-md bg-slate-100 text-slate-700 font-medium">
-                      {item.category}
-                    </span>
-                  </div>
+            filtered.map((item) => {
+              const isLocked = item.status === 'closed';
+              const isResolved = item.status === 'resolved' || item.status === 'closed';
+              const currentStageIdx = getStageIndex(item.status);
 
-                  <div className="flex items-center gap-2">
+              return (
+                <div
+                  key={item.id}
+                  className={`bg-white p-5 rounded-2xl border space-y-4 ${
+                    isLocked ? 'border-slate-300 bg-slate-50/60' : 'border-slate-200'
+                  }`}
+                >
+                  <div className="flex flex-wrap items-center justify-between gap-2">
+                    <div className="flex items-center gap-2 flex-wrap">
+                      <span
+                        className={`px-2.5 py-1 rounded-full text-xs font-bold uppercase ${
+                          item.type === 'complaint'
+                            ? 'bg-red-100 text-red-700'
+                            : 'bg-emerald-100 text-emerald-700'
+                        }`}
+                      >
+                        {item.type}
+                      </span>
+                      <span className="text-sm font-bold text-slate-900">
+                        {item.locations?.name || 'Location'}
+                      </span>
+                      <span className="text-xs px-2.5 py-0.5 rounded-md bg-slate-100 text-slate-700 font-medium">
+                        {item.category}
+                      </span>
+
+                      {isResolved ? (
+                        <span className="inline-flex items-center gap-1 px-2.5 py-0.5 rounded-full text-xs font-semibold bg-emerald-100 text-emerald-800">
+                          <ShieldCheck className="w-3.5 h-3.5" />
+                          {isLocked ? 'Resolved & Locked' : 'Resolved'}
+                        </span>
+                      ) : (
+                        <span className="inline-flex items-center gap-1 px-2.5 py-0.5 rounded-full text-xs font-semibold bg-amber-100 text-amber-800">
+                          <Clock className="w-3.5 h-3.5" /> Unresolved
+                        </span>
+                      )}
+                    </div>
+
                     <span className="text-xs text-slate-400">
-                      {new Date(item.created_at).toLocaleString()}
+                      Submitted: {new Date(item.created_at).toLocaleString()}
                     </span>
-                    <select
-                      value={item.status}
-                      disabled={savingId === item.id}
+                  </div>
+
+                  {/* 4-Stage Visual Progress Bar */}
+                  <div className="grid grid-cols-2 sm:grid-cols-4 gap-2">
+                    {STAGES.map((stage, idx) => {
+                      const active = idx <= currentStageIdx;
+                      const current = idx === currentStageIdx;
+                      return (
+                        <div
+                          key={stage.key}
+                          className={`px-3 py-1.5 rounded-lg text-[11px] font-semibold flex items-center justify-between border ${
+                            current
+                              ? 'bg-slate-900 text-white border-slate-900'
+                              : active
+                              ? 'bg-emerald-50 text-emerald-800 border-emerald-200'
+                              : 'bg-slate-50 text-slate-400 border-slate-200'
+                          }`}
+                        >
+                          <span>{stage.label}</span>
+                          {stage.key === 'closed' && <Lock className="w-3 h-3" />}
+                        </div>
+                      );
+                    })}
+                  </div>
+
+                  <p className="text-sm text-slate-800 leading-relaxed">{item.description}</p>
+
+                  <div className="text-xs text-slate-500 flex flex-wrap items-center justify-between gap-2">
+                    <div className="flex flex-wrap gap-4">
+                      <span>
+                        Submitted by:{' '}
+                        <strong className="text-slate-700">
+                          {item.submitter_name || 'Anonymous'}
+                        </strong>
+                      </span>
+                      {item.submitter_contact && (
+                        <span>
+                          Contact:{' '}
+                          <strong className="text-slate-700">{item.submitter_contact}</strong>
+                        </span>
+                      )}
+                    </div>
+
+                    {isResolved && item.updated_at && (
+                      <span className="text-emerald-700 font-medium">
+                        Resolved at: {new Date(item.updated_at).toLocaleString()}
+                      </span>
+                    )}
+                  </div>
+
+                  {/* Stage Action Buttons (Disabled when Closed) */}
+                  <div className="pt-2 border-t border-slate-100 flex flex-wrap items-center justify-between gap-2">
+                    {isLocked ? (
+                      <div className="flex items-center gap-2 text-xs font-semibold text-slate-600 bg-slate-200/70 px-3 py-1.5 rounded-xl">
+                        <Lock className="w-3.5 h-3.5 text-slate-700" />
+                        Audit Closed — Editing is permanently locked for this record.
+                      </div>
+                    ) : (
+                      <div className="flex flex-wrap items-center gap-2">
+                        {item.status === 'new' && (
+                          <button
+                            onClick={() => handleStatusChange(item, 'under_review')}
+                            disabled={savingId === item.id}
+                            className="inline-flex items-center gap-1.5 px-3 py-1.5 bg-amber-500 hover:bg-amber-600 text-white text-xs font-semibold rounded-xl transition"
+                          >
+                            Start Review <ArrowRight className="w-3.5 h-3.5" />
+                          </button>
+                        )}
+
+                        {(item.status === 'new' || item.status === 'under_review') && (
+                          <button
+                            onClick={() => handleStatusChange(item, 'resolved')}
+                            disabled={savingId === item.id}
+                            className="inline-flex items-center gap-1.5 px-3 py-1.5 bg-emerald-600 hover:bg-emerald-700 text-white text-xs font-semibold rounded-xl transition"
+                          >
+                            <CheckCircle2 className="w-3.5 h-3.5" /> Mark Resolved
+                          </button>
+                        )}
+
+                        {item.status === 'resolved' && (
+                          <button
+                            onClick={() => handleStatusChange(item, 'closed')}
+                            disabled={savingId === item.id}
+                            className="inline-flex items-center gap-1.5 px-3 py-1.5 bg-slate-900 hover:bg-slate-800 text-white text-xs font-semibold rounded-xl transition"
+                          >
+                            <Lock className="w-3.5 h-3.5" /> Close & Lock Record
+                          </button>
+                        )}
+                      </div>
+                    )}
+                  </div>
+
+                  {/* Management Notes */}
+                  <div className="flex flex-col sm:flex-row gap-2">
+                    <input
+                      type="text"
+                      disabled={isLocked}
+                      value={notesDraft[item.id] ?? ''}
                       onChange={(e) =>
-                        handleStatusChange(item.id, e.target.value as FeedbackItem['status'])
+                        setNotesDraft((prev) => ({ ...prev, [item.id]: e.target.value }))
                       }
-                      className="rounded-xl border border-slate-300 px-2.5 py-1.5 text-xs font-semibold text-slate-800 bg-slate-50"
-                    >
-                      <option value="new">New</option>
-                      <option value="under_review">Under Review</option>
-                      <option value="resolved">Resolved</option>
-                      <option value="closed">Closed</option>
-                    </select>
+                      placeholder={
+                        isLocked
+                          ? 'No management notes recorded.'
+                          : 'Add action taken / resolution note...'
+                      }
+                      className="flex-1 rounded-xl border border-slate-200 px-3 py-2 text-xs text-slate-900 disabled:bg-slate-100 disabled:text-slate-500 focus:outline-none focus:ring-2 focus:ring-slate-900"
+                    />
+                    {!isLocked && (
+                      <button
+                        onClick={() => handleSaveNote(item)}
+                        disabled={savingId === item.id}
+                        className="inline-flex items-center justify-center gap-1.5 px-3.5 py-2 bg-slate-900 hover:bg-slate-800 text-white text-xs font-semibold rounded-xl transition disabled:opacity-50"
+                      >
+                        <Save className="w-3.5 h-3.5" /> Save Note
+                      </button>
+                    )}
                   </div>
                 </div>
-
-                <p className="text-sm text-slate-800 leading-relaxed">{item.description}</p>
-
-                <div className="text-xs text-slate-500 flex flex-wrap gap-4">
-                  <span>
-                    Submitted by:{' '}
-                    <strong className="text-slate-700">
-                      {item.submitter_name || 'Anonymous'}
-                    </strong>
-                  </span>
-                  {item.submitter_contact && (
-                    <span>
-                      Contact:{' '}
-                      <strong className="text-slate-700">{item.submitter_contact}</strong>
-                    </span>
-                  )}
-                </div>
-
-                <div className="pt-2 border-t border-slate-100 flex flex-col sm:flex-row gap-2">
-                  <input
-                    type="text"
-                    value={notesDraft[item.id] ?? ''}
-                    onChange={(e) =>
-                      setNotesDraft((prev) => ({ ...prev, [item.id]: e.target.value }))
-                    }
-                    placeholder="Add internal management note (only visible to staff/owner)..."
-                    className="flex-1 rounded-xl border border-slate-200 px-3 py-2 text-xs text-slate-900 focus:outline-none focus:ring-2 focus:ring-slate-900"
-                  />
-                  <button
-                    onClick={() => handleSaveNote(item.id)}
-                    disabled={savingId === item.id}
-                    className="inline-flex items-center justify-center gap-1.5 px-3.5 py-2 bg-slate-900 hover:bg-slate-800 text-white text-xs font-semibold rounded-xl transition disabled:opacity-50"
-                  >
-                    <Save className="w-3.5 h-3.5" /> Save Note
-                  </button>
-                </div>
-              </div>
-            ))
+              );
+            })
           )}
         </div>
       </main>

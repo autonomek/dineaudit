@@ -24,6 +24,11 @@ export default function QRCodesPage() {
     }
 
     async function loadLocations() {
+      if (!supabase) {
+        setLoading(false);
+        return;
+      }
+
       const { data } = await supabase
         .from('locations')
         .select('id, name, slug')
@@ -35,7 +40,7 @@ export default function QRCodesPage() {
     }
 
     loadLocations();
-  }, []);
+  }, [supabase]);
 
   if (loading) {
     return (

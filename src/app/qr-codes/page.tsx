@@ -20,6 +20,8 @@ interface LocationItem {
   slug: string;
 }
 
+const HEARTEES_SLUGS = ['afic-nihd-cafe', 'afic-opd-basement'];
+
 export default function QRCodesPage() {
   const [locations, setLocations] = useState<LocationItem[]>([]);
   const [loading, setLoading] = useState(true);
@@ -80,6 +82,11 @@ export default function QRCodesPage() {
         <div className="grid grid-cols-1 sm:grid-cols-2 print:grid-cols-2 gap-6 print:gap-4">
           {locations.map((loc) => {
             const url = `${origin}/c/${loc.slug}`;
+            const isHeartees = HEARTEES_SLUGS.includes(loc.slug);
+            const brandTitle = isHeartees ? 'Heartees Fast Food' : 'Riz Services Plus';
+            const displayLocation =
+              loc.slug === 'afic-nihd-cafe' ? 'AFIC Main' : loc.name;
+
             return (
               <div
                 key={loc.id}
@@ -89,19 +96,19 @@ export default function QRCodesPage() {
                 {/* Top Gold Curve Accent */}
                 <div className="h-3 w-full bg-gradient-to-r from-[#E6C79C] via-[#C59B63] to-[#E6C79C]" />
 
-                {/* Top Branding: Riz Services Plus + Location Name */}
+                {/* Top Branding: Brand Name + Location Name */}
                 <div className="px-6 pt-5 pb-3 text-center">
                   <div className="inline-flex items-center justify-center gap-2 text-[#D4A86A]">
                     <Utensils className="w-4 h-4" />
                     <span className="text-base font-serif font-bold tracking-wide text-[#F5E6D3]">
-                      Riz Services Plus
+                      {brandTitle}
                     </span>
                   </div>
 
                   {/* Location Pill */}
                   <div className="mt-2">
                     <span className="inline-block px-4 py-1 rounded-full bg-[#24211E] border border-[#C59B63]/60 text-sm font-bold text-[#E6C79C] tracking-wide">
-                      {loc.name}
+                      {displayLocation}
                     </span>
                   </div>
 

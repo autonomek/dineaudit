@@ -37,7 +37,6 @@ interface FeedbackItem {
 
 export default function DashboardPage() {
   const router = useRouter();
-  const supabase = createClient();
 
   const [loading, setLoading] = useState(true);
   const [orgName, setOrgName] = useState('Riz Services Plus');
@@ -50,12 +49,15 @@ export default function DashboardPage() {
 
   useEffect(() => {
     async function loadData() {
+      const supabase = createClient();
       if (!supabase) {
         setLoading(false);
         return;
       }
 
-      const { data: { user } } = await supabase.auth.getUser();
+      const {
+        data: { user },
+      } = await supabase.auth.getUser();
       if (!user) {
         router.push('/login');
         return;
@@ -96,9 +98,10 @@ export default function DashboardPage() {
     }
 
     loadData();
-  }, [router, supabase]);
+  }, [router]);
 
   const handleStatusChange = async (id: string, nextStatus: FeedbackItem['status']) => {
+    const supabase = createClient();
     if (!supabase) return;
     setSavingId(id);
     const { error } = await supabase
@@ -115,6 +118,7 @@ export default function DashboardPage() {
   };
 
   const handleSaveNote = async (id: string) => {
+    const supabase = createClient();
     if (!supabase) return;
     setSavingId(id);
     const noteText = notesDraft[id] ?? '';
@@ -132,6 +136,7 @@ export default function DashboardPage() {
   };
 
   const handleLogout = async () => {
+    const supabase = createClient();
     if (!supabase) return;
     await supabase.auth.signOut();
     router.push('/login');
@@ -253,4 +258,105 @@ export default function DashboardPage() {
             <select
               value={selectedType}
               onChange={(e) => setSelectedType(e.target.value)}
-              className="
+              className="rounded-xl border border-slate-300 px-3 py-2 text-sm text-slate-900 bg-white"
+            >
+              <option value="all">All Responses</option>
+              <option value="complaint">Complaints Only</option>
+              <option value="compliment">Compliments Only</option>
+            </select>
+          </div>
+        </div>
+
+        <div className="space-y-4">
+          {filtered.length === 0 ? (
+            <div className="bg-white p-8 rounded-2xl border border-slate-200 text-center text-slate-500 text-sm">
+              No feedback items match your current filter.
+            </div>
+          ) : (
+            filtered.map((item) => (
+              <div
+                key={item.id}
+                className="bg-white p-5 rounded-2xl border border-slate-200 space-y-3"
+              >
+                <div className="flex flex-wrap items-center justify-between gap-2">
+                  <div className="flex items-center gap-2.5 flex-wrap">
+                    <span
+                      className={`px-2.5 py-1 rounded-full text-xs font-bold uppercase ${
+                        item.type === 'complaint'
+                          ? 'bg-red-100 text-red-700'
+                          : 'bg-emerald-100 text-emerald-700'
+                      }`}
+                    >
+                      {item.type}
+                    </span>
+                    <span className="text-sm font-bold text-slate-900">
+                      {item.locations?.name || 'Location'}
+                    </span>
+                    <span className="text-xs px-2.5 py-0.5 rounded-md bg-slate-100 text-slate-700 font-medium">
+                      {item.category}
+                    </span>
+                  </div>
+
+                  <div className="flex items-center gap-2">
+                    <span className="text-xs text-slate-400">
+                      {new Date(item.created_at).toLocaleString()}
+                    </span>
+                    <select
+                      value={item.status}
+                      disabled={savingId === item.id}
+                      onChange={(e) =>
+                        handleStatusChange(item.id, e.target.value as FeedbackItem['status'])
+                      }
+                      className="rounded-xl border border-slate-300 px-2.5 py-1.5 text-xs font-semibold text-slate-800 bg-slate-50"
+                    >
+                      <option value="new">New</option>
+                      <option value="under_review">Under Review</option>
+                      <option value="resolved">Resolved</option>
+                      <option value="closed">Closed</option>
+                    </select>
+                  </div>
+                </div>
+
+                <p className="text-sm text-slate-800 leading-relaxed">{item.description}</p>
+
+                <div className="text-xs text-slate-500 flex flex-wrap gap-4">
+                  <span>
+                    Submitted by:{' '}
+                    <strong className="text-slate-700">
+                      {item.submitter_name || 'Anonymous'}
+                    </strong>
+                  </span>
+                  {item.submitter_contact && (
+                    <span>
+                      Contact:{' '}
+                      <strong className="text-slate-700">{item.submitter_contact}</strong>
+                    </span>
+                  )}
+                </div>
+
+                <div className="pt-2 border-t border-slate-100 flex flex-col sm:flex-row gap-2">
+                  <input
+                    type="text"
+                    value={notesDraft[item.id] ?? ''}
+                    onChange={(e) =>
+                      setNotesDraft((prev) => ({ ...prev, [item.id]: e.target.value }))
+                    }
+                    placeholder="Add internal management note (only visible to staff/owner)..."
+                    className="flex-1 rounded-xl border border-slate-200 px-3 py-2 text-xs text-slate-900 focus:outline-none focus:ring-2 focus:ring-slate-900"
+                  />
+                  <button
+                    onClick={() => handleSaveNote(item.id)}
+                    disabled={savingId === item.id}
+                    className="inline-flex items-center justify-center gap-1.5 px-3.5 py-2 bg-slate-900 hover:bg-slate-800 text-white text-xs font-semibold rounded-xl transition disabled:opacity-50"
+                  >
+                    <Save className="w-3.5 h-3.5" /> Save Note
+                  </button>
+                </div>
+              </div>
+            ))
+          )}
+        </div>
+      </main>
+    </div>
+  );
+}

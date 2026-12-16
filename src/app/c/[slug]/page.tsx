@@ -24,9 +24,8 @@ const COMPLIMENT_CATEGORIES = [
 ];
 
 export default function QRFeedbackPage() {
-  const params = useParams();
-  const slug = params.slug as string;
-  const supabase = createClient();
+  const params = useParams<{ slug?: string }>();
+  const slug = params?.slug ? String(params.slug) : '';
 
   const [location, setLocation] = useState<{ id: string; name: string; organization_id: string } | null>(null);
   const [loadingLoc, setLoadingLoc] = useState(true);
@@ -41,7 +40,8 @@ export default function QRFeedbackPage() {
 
   useEffect(() => {
     async function fetchLocation() {
-      if (!supabase) {
+      const supabase = createClient();
+      if (!supabase || !slug) {
         setLoadingLoc(false);
         return;
       }
@@ -56,8 +56,9 @@ export default function QRFeedbackPage() {
       setLocation(data);
       setLoadingLoc(false);
     }
-    if (slug) fetchLocation();
-  }, [slug, supabase]);
+
+    fetchLocation();
+  }, [slug]);
 
   const handleTypeSwitch = (newType: 'complaint' | 'compliment') => {
     setType(newType);
@@ -66,6 +67,7 @@ export default function QRFeedbackPage() {
 
   const handleSubmit = async (e: React.FormEvent) => {
     e.preventDefault();
+    const supabase = createClient();
     if (!supabase || !location || !description.trim()) return;
 
     const lastSubmit = localStorage.getItem('dineaudit_last_submit');
@@ -220,3 +222,53 @@ export default function QRFeedbackPage() {
               className="w-full rounded-xl border border-slate-300 px-3.5 py-2.5 text-sm text-slate-900 focus:outline-none focus:ring-2 focus:ring-slate-900"
             />
           </div>
+
+          <div className="grid grid-cols-2 gap-3 pt-1">
+            <div>
+              <label className="block text-xs font-medium text-slate-500 mb-1">
+                Name (Optional)
+              </label>
+              <input
+                type="text"
+                value={name}
+                onChange={(e) => setName(e.target.value)}
+                placeholder="Anonymous"
+                className="w-full rounded-xl border border-slate-200 px-3 py-2 text-sm text-slate-900 focus:outline-none focus:ring-2 focus:ring-slate-900"
+              />
+            </div>
+            <div>
+              <label className="block text-xs font-medium text-slate-500 mb-1">
+                Phone/Email (Optional)
+              </label>
+              <input
+                type="text"
+                value={contact}
+                onChange={(e) => setContact(e.target.value)}
+                placeholder="0300-XXXXXXX"
+                className="w-full rounded-xl border border-slate-200 px-3 py-2 text-sm text-slate-900 focus:outline-none focus:ring-2 focus:ring-slate-900"
+              />
+            </div>
+          </div>
+
+          {error && (
+            <p className="text-xs text-red-600 bg-red-50 p-2.5 rounded-lg">{error}</p>
+          )}
+
+          <button
+            type="submit"
+            disabled={submitting}
+            className="w-full py-3 px-4 bg-slate-900 hover:bg-slate-800 text-white font-semibold rounded-xl text-sm flex items-center justify-center gap-2 transition disabled:opacity-50"
+          >
+            {submitting ? (
+              <Loader2 className="w-4 h-4 animate-spin" />
+            ) : (
+              <>
+                <Send className="w-4 h-4" /> Submit {type === 'complaint' ? 'Complaint' : 'Compliment'}
+              </>
+            )}
+          </button>
+        </form>
+      </div>
+    </div>
+  );
+}

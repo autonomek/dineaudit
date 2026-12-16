@@ -13,7 +13,6 @@ interface LocationItem {
 }
 
 export default function QRCodesPage() {
-  const supabase = createClient();
   const [locations, setLocations] = useState<LocationItem[]>([]);
   const [loading, setLoading] = useState(true);
   const [origin, setOrigin] = useState('http://localhost:3000');
@@ -24,11 +23,7 @@ export default function QRCodesPage() {
     }
 
     async function loadLocations() {
-      if (!supabase) {
-        setLoading(false);
-        return;
-      }
-
+      const supabase = createClient();
       const { data } = await supabase
         .from('locations')
         .select('id, name, slug')
@@ -40,7 +35,7 @@ export default function QRCodesPage() {
     }
 
     loadLocations();
-  }, [supabase]);
+  }, []);
 
   if (loading) {
     return (

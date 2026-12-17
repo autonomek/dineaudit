@@ -20,6 +20,8 @@ import {
   ShieldCheck,
   ArrowRight,
   FileDown,
+  Trophy,
+  Image as ImageIcon,
 } from 'lucide-react';
 
 interface LocationItem {
@@ -34,6 +36,8 @@ interface FeedbackItem {
   type: 'complaint' | 'compliment';
   category: string;
   description: string;
+  order_number?: string | null;
+  photo_url?: string | null;
   submitter_name: string | null;
   submitter_contact: string | null;
   status: 'new' | 'under_review' | 'resolved' | 'closed';
@@ -58,6 +62,14 @@ const PERIOD_LABELS: Record<ReportPeriod, string> = {
   monthly: 'Monthly Report (This Month)',
   all: 'All-Time Report',
 };
+
+function formatDuration(minutes: number): string {
+  if (!minutes || minutes < 1) return '< 1m';
+  if (minutes < 60) return `${Math.round(minutes)}m`;
+  const hrs = Math.floor(minutes / 60);
+  const mins = Math.round(minutes % 60);
+  return mins > 0 ? `${hrs}h ${mins}m` : `${hrs}h`;
+}
 
 export default function DashboardPage() {
   const router = useRouter();
@@ -127,7 +139,10 @@ export default function DashboardPage() {
     loadData();
   }, [router]);
 
-  const handleStatusChange = async (item: FeedbackItem, nextStatus: FeedbackItem['status']) => {
+  const handleStatusChange = async (
+    item: FeedbackItem,
+    nextStatus: FeedbackItem['status']
+  ) => {
     if (item.status === 'closed') return;
     const supabase = createClient();
     if (!supabase) return;
@@ -236,7 +251,9 @@ export default function DashboardPage() {
 
     autoTable(doc, {
       startY: 34,
-      head: [['Total Feedback', 'Complaints', 'Compliments', 'Open Action Needed', 'Resolved / Closed']],
+      head: [
+        ['Total Feedback', 'Complaints', 'Compliments', 'Open Action Needed', 'Resolved / Closed'],
+      ],
       body: [[String(total), String(complaints), String(compliments), String(open), String(resolved)]],
       theme: 'grid',
       headStyles: {
@@ -336,7 +353,7 @@ export default function DashboardPage() {
               }),
             item.locations?.name || '-',
             item.type.toUpperCase(),
-            item.category,
+            item.category + (item.order_number ? `\nOrder: ${item.order_number}` : ''),
             item.description,
             item.status.replace('_', ' ').toUpperCase(),
             item.internal_notes || '-',
@@ -354,8 +371,8 @@ export default function DashboardPage() {
         0: { cellWidth: 19 },
         1: { cellWidth: 26 },
         2: { cellWidth: 18 },
-        3: { cellWidth: 20 },
-        4: { cellWidth: 48 },
+        3: { cellWidth: 22 },
+        4: { cellWidth: 46 },
         5: { cellWidth: 20 },
         6: { cellWidth: 31 },
       },
@@ -397,6 +414,7 @@ export default function DashboardPage() {
       !q ||
       item.description.toLowerCase().includes(q) ||
       item.category.toLowerCase().includes(q) ||
+      (item.order_number || '').toLowerCase().includes(q) ||
       (item.submitter_name || '').toLowerCase().includes(q) ||
       (item.submitter_contact || '').toLowerCase().includes(q) ||
       (item.locations?.name || '').toLowerCase().includes(q);
@@ -411,6 +429,50 @@ export default function DashboardPage() {
   const resolvedCount = feedbackList.filter(
     (i) => i.status === 'resolved' || i.status === 'closed'
   ).length;
+
+  // Branch Performance Score Calculation
+  const branchScores = locations
+    .map((loc) => {
+      const locComplaints = feedbackList.filter(
+        (i) => i.location_id === loc.id && i.type === 'complaint'
+      );
+      const locCompliments = feedbackList.filter(
+        (i) => i.location_id === loc.id && i.type === 'compliment'
+      ).length;
+      const resolvedComplaints = locComplaints.filter(
+        (i) => i.status === 'resolved' || i.status === 'closed'
+      );
+      const resolveRate =
+        locComplaints.length > 0
+          ? Math.round((resolvedComplaints.length / locComplaints.length) * 100)
+          : 100;
+
+      let totalMins = 0;
+      let timedCount = 0;
+      resolvedComplaints.forEach((c) => {
+        if (c.updated_at) {
+          const diffMs =
+            new Date(c.updated_at).getTime() - new Date(c.created_at).getTime();
+          if (diffMs > 0) {
+            totalMins += diffMs / 60000;
+            timedCount += 1;
+          }
+        }
+      });
+
+      const avgMins = timedCount > 0 ? totalMins / timedCount : null;
+
+      return {
+        id: loc.id,
+        name: loc.name,
+        complaints: locComplaints.length,
+        compliments: locCompliments,
+        resolved: resolvedComplaints.length,
+        resolveRate,
+        avgTime: avgMins !== null ? formatDuration(avgMins) : '-',
+      };
+    })
+    .sort((a, b) => b.resolveRate - a.resolveRate || b.compliments - a.compliments);
 
   const getStageIndex = (status: FeedbackItem['status']) =>
     STAGES.findIndex((s) => s.key === status);
@@ -437,10 +499,18 @@ export default function DashboardPage() {
               onChange={(e) => setReportPeriod(e.target.value as ReportPeriod)}
               className="bg-transparent text-white text-xs font-semibold px-2 py-1 focus:outline-none cursor-pointer"
             >
-              <option value="daily" className="text-slate-900">Daily</option>
-              <option value="weekly" className="text-slate-900">Weekly</option>
-              <option value="monthly" className="text-slate-900">Monthly</option>
-              <option value="all" className="text-slate-900">All Time</option>
+              <option value="daily" className="text-slate-900">
+                Daily
+              </option>
+              <option value="weekly" className="text-slate-900">
+                Weekly
+              </option>
+              <option value="monthly" className="text-slate-900">
+                Monthly
+              </option>
+              <option value="all" className="text-slate-900">
+                All Time
+              </option>
             </select>
             <button
               onClick={handleExportPDF}
@@ -499,6 +569,65 @@ export default function DashboardPage() {
             <p className="text-2xl font-bold text-emerald-700 mt-2">{resolvedCount}</p>
           </div>
         </div>
+
+        {/* Branch Performance Score */}
+        {branchScores.length > 0 && (
+          <div className="bg-white p-4 rounded-2xl border border-slate-200">
+            <div className="flex items-center gap-2 mb-3">
+              <Trophy className="w-4 h-4 text-amber-500" />
+              <h2 className="text-sm font-bold text-slate-900">
+                Branch Performance Score
+              </h2>
+            </div>
+            <div className="overflow-x-auto">
+              <table className="w-full text-xs text-left">
+                <thead>
+                  <tr className="text-slate-500 border-b border-slate-100">
+                    <th className="py-2 pr-4 font-semibold">Location</th>
+                    <th className="py-2 px-3 font-semibold text-center">Compliments</th>
+                    <th className="py-2 px-3 font-semibold text-center">Complaints</th>
+                    <th className="py-2 px-3 font-semibold text-center">Resolved</th>
+                    <th className="py-2 px-3 font-semibold text-center">Resolve %</th>
+                    <th className="py-2 pl-3 font-semibold text-right">Avg Time</th>
+                  </tr>
+                </thead>
+                <tbody>
+                  {branchScores.map((b) => (
+                    <tr
+                      key={b.id}
+                      className="border-b border-slate-50 last:border-0 text-slate-700"
+                    >
+                      <td className="py-2 pr-4 font-semibold text-slate-900">{b.name}</td>
+                      <td className="py-2 px-3 text-center text-emerald-700 font-medium">
+                        {b.compliments}
+                      </td>
+                      <td className="py-2 px-3 text-center text-red-600 font-medium">
+                        {b.complaints}
+                      </td>
+                      <td className="py-2 px-3 text-center">{b.resolved}</td>
+                      <td className="py-2 px-3 text-center">
+                        <span
+                          className={`px-2 py-0.5 rounded-full font-bold ${
+                            b.resolveRate >= 80
+                              ? 'bg-emerald-100 text-emerald-800'
+                              : b.resolveRate >= 50
+                              ? 'bg-amber-100 text-amber-800'
+                              : 'bg-red-100 text-red-700'
+                          }`}
+                        >
+                          {b.resolveRate}%
+                        </span>
+                      </td>
+                      <td className="py-2 pl-3 text-right font-medium text-slate-600">
+                        {b.avgTime}
+                      </td>
+                    </tr>
+                  ))}
+                </tbody>
+              </table>
+            </div>
+          </div>
+        )}
 
         <div className="bg-white p-4 rounded-2xl border border-slate-200 space-y-4">
           <div className="flex flex-wrap items-center gap-2 border-b border-slate-100 pb-3">
@@ -583,7 +712,7 @@ export default function DashboardPage() {
                   type="text"
                   value={searchQuery}
                   onChange={(e) => setSearchQuery(e.target.value)}
-                  placeholder="Name, phone, issue..."
+                  placeholder="Name, phone, order #, issue..."
                   className="w-full rounded-xl border border-slate-300 pl-9 pr-3 py-2 text-sm text-slate-900"
                 />
               </div>
@@ -626,6 +755,11 @@ export default function DashboardPage() {
                       <span className="text-xs px-2.5 py-0.5 rounded-md bg-slate-100 text-slate-700 font-medium">
                         {item.category}
                       </span>
+                      {item.order_number && (
+                        <span className="text-xs px-2.5 py-0.5 rounded-md bg-blue-50 text-blue-700 font-semibold">
+                          Order: {item.order_number}
+                        </span>
+                      )}
 
                       {isResolved ? (
                         <span className="inline-flex items-center gap-1 px-2.5 py-0.5 rounded-full text-xs font-semibold bg-emerald-100 text-emerald-800">
@@ -668,6 +802,24 @@ export default function DashboardPage() {
                   </div>
 
                   <p className="text-sm text-slate-800 leading-relaxed">{item.description}</p>
+
+                  {item.photo_url && (
+                    <a
+                      href={item.photo_url}
+                      target="_blank"
+                      rel="noopener noreferrer"
+                      className="inline-flex items-center gap-2 p-2 rounded-xl border border-slate-200 bg-slate-50 hover:bg-slate-100 transition"
+                    >
+                      <img
+                        src={item.photo_url}
+                        alt="Complaint proof"
+                        className="w-16 h-16 object-cover rounded-lg border border-slate-200"
+                      />
+                      <span className="inline-flex items-center gap-1 text-xs font-semibold text-slate-700 pr-2">
+                        <ImageIcon className="w-3.5 h-3.5" /> View Proof Photo
+                      </span>
+                    </a>
+                  )}
 
                   <div className="text-xs text-slate-500 flex flex-wrap items-center justify-between gap-2">
                     <div className="flex flex-wrap gap-4">

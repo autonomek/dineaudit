@@ -3,6 +3,8 @@
 import { useEffect, useState } from 'react';
 import { useRouter } from 'next/navigation';
 import Link from 'next/link';
+import jsPDF from 'jspdf';
+import autoTable from 'jspdf-autotable';
 import { createClient } from '@/lib/supabase/client';
 import {
   QrCode,
@@ -17,6 +19,7 @@ import {
   Search,
   ShieldCheck,
   ArrowRight,
+  FileDown,
 } from 'lucide-react';
 
 interface LocationItem {
@@ -40,12 +43,21 @@ interface FeedbackItem {
   locations?: { name: string };
 }
 
+type ReportPeriod = 'daily' | 'weekly' | 'monthly' | 'all';
+
 const STAGES: { key: FeedbackItem['status']; label: string }[] = [
   { key: 'new', label: '1. New' },
   { key: 'under_review', label: '2. Under Review' },
   { key: 'resolved', label: '3. Resolved' },
   { key: 'closed', label: '4. Closed & Locked' },
 ];
+
+const PERIOD_LABELS: Record<ReportPeriod, string> = {
+  daily: 'Daily Report (Today)',
+  weekly: 'Weekly Report (Last 7 Days)',
+  monthly: 'Monthly Report (This Month)',
+  all: 'All-Time Report',
+};
 
 export default function DashboardPage() {
   const router = useRouter();
@@ -57,6 +69,7 @@ export default function DashboardPage() {
   const [selectedLocation, setSelectedLocation] = useState('all');
   const [selectedType, setSelectedType] = useState('all');
   const [selectedStatus, setSelectedStatus] = useState('all');
+  const [reportPeriod, setReportPeriod] = useState<ReportPeriod>('daily');
   const [searchQuery, setSearchQuery] = useState('');
   const [notesDraft, setNotesDraft] = useState<Record<string, string>>({});
   const [savingId, setSavingId] = useState<string | null>(null);
@@ -167,6 +180,206 @@ export default function DashboardPage() {
     router.refresh();
   };
 
+  const handleExportPDF = () => {
+    const now = new Date();
+    const startOfToday = new Date(now.getFullYear(), now.getMonth(), now.getDate());
+    const sevenDaysAgo = new Date(startOfToday);
+    sevenDaysAgo.setDate(sevenDaysAgo.getDate() - 6);
+    const startOfMonth = new Date(now.getFullYear(), now.getMonth(), 1);
+
+    const reportItems = feedbackList.filter((item) => {
+      const locMatch = selectedLocation === 'all' || item.location_id === selectedLocation;
+      if (!locMatch) return false;
+
+      const created = new Date(item.created_at);
+      if (reportPeriod === 'daily') return created >= startOfToday;
+      if (reportPeriod === 'weekly') return created >= sevenDaysAgo;
+      if (reportPeriod === 'monthly') return created >= startOfMonth;
+      return true;
+    });
+
+    const doc = new jsPDF({ orientation: 'portrait', unit: 'mm', format: 'a4' });
+    const pageWidth = doc.internal.pageSize.getWidth();
+
+    // Header Bar
+    doc.setFillColor(15, 23, 42);
+    doc.rect(0, 0, pageWidth, 28, 'F');
+    doc.setTextColor(52, 211, 153);
+    doc.setFontSize(9);
+    doc.setFont('helvetica', 'bold');
+    doc.text('DINEAUDIT  •  POWERED BY QUINLUME', 14, 10);
+
+    doc.setTextColor(255, 255, 255);
+    doc.setFontSize(15);
+    doc.text(`${orgName} — ${PERIOD_LABELS[reportPeriod]}`, 14, 18);
+
+    const activeLocName =
+      selectedLocation === 'all'
+        ? 'All Active Locations'
+        : locations.find((l) => l.id === selectedLocation)?.name || 'Selected Location';
+
+    doc.setTextColor(203, 213, 225);
+    doc.setFontSize(8.5);
+    doc.setFont('helvetica', 'normal');
+    doc.text(`Location: ${activeLocName}   |   Generated: ${now.toLocaleString()}`, 14, 24);
+
+    // KPI Summary Row
+    const total = reportItems.length;
+    const complaints = reportItems.filter((i) => i.type === 'complaint').length;
+    const compliments = reportItems.filter((i) => i.type === 'compliment').length;
+    const open = reportItems.filter(
+      (i) => i.type === 'complaint' && (i.status === 'new' || i.status === 'under_review')
+    ).length;
+    const resolved = reportItems.filter(
+      (i) => i.status === 'resolved' || i.status === 'closed'
+    ).length;
+
+    autoTable(doc, {
+      startY: 34,
+      head: [['Total Feedback', 'Complaints', 'Compliments', 'Open Action Needed', 'Resolved / Closed']],
+      body: [[String(total), String(complaints), String(compliments), String(open), String(resolved)]],
+      theme: 'grid',
+      headStyles: {
+        fillColor: [30, 41, 59],
+        textColor: 255,
+        halign: 'center',
+        fontSize: 8.5,
+      },
+      bodyStyles: {
+        halign: 'center',
+        fontStyle: 'bold',
+        fontSize: 11,
+        textColor: [15, 23, 42],
+      },
+      margin: { left: 14, right: 14 },
+    });
+
+    // Branch-Wise Breakdown
+    const branchMap = new Map<
+      string,
+      { total: number; complaints: number; compliments: number; open: number; resolved: number }
+    >();
+    reportItems.forEach((item) => {
+      const name = item.locations?.name || 'Unknown';
+      const entry = branchMap.get(name) || {
+        total: 0,
+        complaints: 0,
+        compliments: 0,
+        open: 0,
+        resolved: 0,
+      };
+      entry.total += 1;
+      if (item.type === 'complaint') {
+        entry.complaints += 1;
+        if (item.status === 'new' || item.status === 'under_review') entry.open += 1;
+      } else {
+        entry.compliments += 1;
+      }
+      if (item.status === 'resolved' || item.status === 'closed') entry.resolved += 1;
+      branchMap.set(name, entry);
+    });
+
+    const branchRows =
+      branchMap.size > 0
+        ? Array.from(branchMap.entries()).map(([name, s]) => [
+            name,
+            String(s.total),
+            String(s.complaints),
+            String(s.compliments),
+            String(s.open),
+            String(s.resolved),
+          ])
+        : [['No entries in this period', '0', '0', '0', '0', '0']];
+
+    const afterKpiY =
+      (doc as unknown as { lastAutoTable?: { finalY: number } }).lastAutoTable?.finalY || 54;
+
+    doc.setTextColor(15, 23, 42);
+    doc.setFontSize(11);
+    doc.setFont('helvetica', 'bold');
+    doc.text('Location Breakdown', 14, afterKpiY + 9);
+
+    autoTable(doc, {
+      startY: afterKpiY + 12,
+      head: [['Location', 'Total', 'Complaints', 'Compliments', 'Open', 'Resolved/Closed']],
+      body: branchRows,
+      theme: 'striped',
+      headStyles: { fillColor: [5, 150, 105], textColor: 255, fontSize: 8.5 },
+      bodyStyles: { fontSize: 8.5, textColor: [30, 41, 59] },
+      columnStyles: {
+        1: { halign: 'center' },
+        2: { halign: 'center' },
+        3: { halign: 'center' },
+        4: { halign: 'center' },
+        5: { halign: 'center' },
+      },
+      margin: { left: 14, right: 14 },
+    });
+
+    // Detailed Feedback Table
+    const afterBranchY =
+      (doc as unknown as { lastAutoTable?: { finalY: number } }).lastAutoTable?.finalY || 90;
+
+    doc.setTextColor(15, 23, 42);
+    doc.setFontSize(11);
+    doc.setFont('helvetica', 'bold');
+    doc.text('Detailed Feedback Log', 14, afterBranchY + 9);
+
+    const detailRows =
+      reportItems.length > 0
+        ? reportItems.map((item) => [
+            new Date(item.created_at).toLocaleDateString() +
+              '\n' +
+              new Date(item.created_at).toLocaleTimeString([], {
+                hour: '2-digit',
+                minute: '2-digit',
+              }),
+            item.locations?.name || '-',
+            item.type.toUpperCase(),
+            item.category,
+            item.description,
+            item.status.replace('_', ' ').toUpperCase(),
+            item.internal_notes || '-',
+          ])
+        : [['-', '-', '-', '-', 'No feedback submitted for this period.', '-', '-']];
+
+    autoTable(doc, {
+      startY: afterBranchY + 12,
+      head: [['Date', 'Location', 'Type', 'Category', 'Details', 'Status', 'Action Note']],
+      body: detailRows,
+      theme: 'grid',
+      headStyles: { fillColor: [15, 23, 42], textColor: 255, fontSize: 7.5 },
+      bodyStyles: { fontSize: 7.2, textColor: [30, 41, 59], cellPadding: 2 },
+      columnStyles: {
+        0: { cellWidth: 19 },
+        1: { cellWidth: 26 },
+        2: { cellWidth: 18 },
+        3: { cellWidth: 20 },
+        4: { cellWidth: 48 },
+        5: { cellWidth: 20 },
+        6: { cellWidth: 31 },
+      },
+      margin: { left: 14, right: 14 },
+    });
+
+    // Footer Page Numbers
+    const pageCount = doc.getNumberOfPages();
+    for (let i = 1; i <= pageCount; i++) {
+      doc.setPage(i);
+      doc.setFontSize(7.5);
+      doc.setTextColor(148, 163, 184);
+      doc.text(
+        `DineAudit Operations Report  •  Page ${i} of ${pageCount}`,
+        pageWidth / 2,
+        doc.internal.pageSize.getHeight() - 8,
+        { align: 'center' }
+      );
+    }
+
+    const dateTag = now.toISOString().slice(0, 10);
+    doc.save(`DineAudit-${reportPeriod}-report-${dateTag}.pdf`);
+  };
+
   if (loading) {
     return (
       <div className="min-h-screen flex items-center justify-center bg-slate-50">
@@ -217,7 +430,26 @@ export default function DashboardPage() {
           <h1 className="text-lg font-bold mt-0.5">{orgName} — Operations Dashboard</h1>
         </div>
 
-        <div className="flex items-center gap-3">
+        <div className="flex flex-wrap items-center gap-2.5">
+          <div className="inline-flex items-center bg-slate-800 rounded-xl p-1 border border-slate-700">
+            <select
+              value={reportPeriod}
+              onChange={(e) => setReportPeriod(e.target.value as ReportPeriod)}
+              className="bg-transparent text-white text-xs font-semibold px-2 py-1 focus:outline-none cursor-pointer"
+            >
+              <option value="daily" className="text-slate-900">Daily</option>
+              <option value="weekly" className="text-slate-900">Weekly</option>
+              <option value="monthly" className="text-slate-900">Monthly</option>
+              <option value="all" className="text-slate-900">All Time</option>
+            </select>
+            <button
+              onClick={handleExportPDF}
+              className="inline-flex items-center gap-1.5 px-3 py-1.5 bg-amber-500 hover:bg-amber-400 text-slate-950 text-xs font-bold rounded-lg transition"
+            >
+              <FileDown className="w-3.5 h-3.5" /> Export PDF
+            </button>
+          </div>
+
           <Link
             href="/qr-codes"
             className="inline-flex items-center gap-2 px-3.5 py-2 bg-emerald-600 hover:bg-emerald-500 text-white text-xs font-semibold rounded-xl transition"
